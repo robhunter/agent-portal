@@ -116,6 +116,16 @@ describe('renderMarkdown — unavailable sanitizer', () => {
   });
 });
 
+describe('renderMarkdown — unavailable parser', () => {
+  for (const marked of [undefined, null, {}]) {
+    it('renders escaped source when marked is ' + String(marked), () => {
+      const renderMarkdown = loadRenderMarkdown({ marked, DOMPurify: { sanitize: () => { throw new Error('unexpected sanitizer call'); } } });
+      assert.equal(renderMarkdown('<img src=x onerror="alert(1)">\n**bold**'),
+        '<pre>&lt;img src=x onerror=&quot;alert(1)&quot;&gt;\n**bold**</pre>');
+    });
+  }
+});
+
 describe('shell.js — serves the DOMPurify sanitizer alongside marked', () => {
   const html = buildHTML({ name: 'Test', authors: {}, features: { tabs: ['journal'] }, harness: { type: 'claude-code' } });
 
