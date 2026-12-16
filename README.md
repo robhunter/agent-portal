@@ -2,7 +2,7 @@
 
 Shared web portal for autonomous agents. Config-driven — each agent provides a `portal.config.json` that controls which tabs, routes, and sidebar features are active.
 
-Zero external dependencies. Uses Node built-in modules only (marked.js loaded from CDN in the browser).
+The server uses Node.js and the `js-yaml` package. The browser loads pinned versions of marked and DOMPurify from a CDN, with Subresource Integrity checks. If either library is unavailable, Markdown is displayed as escaped source text.
 
 ## Quick Start
 
