@@ -6,8 +6,7 @@
 // NOT sanitize raw HTML in markdown (the sanitize option was removed in v0.7+), and the
 // portal sets no Content-Security-Policy, so any field carrying externally-derived content
 // was a stored-XSS sink. THE FIX: renderMarkdown pipes marked output through DOMPurify
-// before it reaches innerHTML, with a fail-safe fallback to raw marked output if DOMPurify
-// did not load (so rendering can never regress).
+// before it reaches innerHTML, with an escaped-text fallback if DOMPurify did not load.
 //
 // These tests evaluate the emitted client JS string in an isolated node:vm context with
 // injectable marked / DOMPurify stubs (no DOM library / new dependency — the established
@@ -103,16 +102,17 @@ describe('renderMarkdown — input safety', () => {
   });
 });
 
-describe('renderMarkdown — fail-safe (DOMPurify absent ⇒ no rendering regression)', () => {
-  it('falls back to raw marked output when DOMPurify did not load', () => {
-    // No DOMPurify in the sandbox ⇒ typeof DOMPurify === 'undefined'.
+describe('renderMarkdown — unavailable sanitizer', () => {
+  it('renders escaped source when DOMPurify did not load', () => {
     const renderMarkdown = loadRenderMarkdown({ marked: { parse: (s) => 'MARKED(' + s + ')' } });
-    assert.equal(renderMarkdown('hi'), 'MARKED(hi)');
+    assert.equal(renderMarkdown('<img src=x onerror="alert(1)">\n**bold**'),
+      '<pre>&lt;img src=x onerror=&quot;alert(1)&quot;&gt;\n**bold**</pre>');
   });
 
-  it('does not throw when DOMPurify is present but malformed', () => {
+  it('renders escaped source when DOMPurify is malformed', () => {
     const renderMarkdown = loadRenderMarkdown({ marked: passthroughMarked, DOMPurify: {} });
-    assert.equal(renderMarkdown('x'), '<p>x</p>');
+    assert.equal(renderMarkdown('<img src=x onerror=alert(1)>'),
+      '<pre>&lt;img src=x onerror=alert(1)&gt;</pre>');
   });
 });
 
