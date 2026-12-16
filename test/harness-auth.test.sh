@@ -7,7 +7,11 @@ OK=0; FAIL=0
 ok()   { echo "  ok - $*"; OK=$((OK+1)); }
 fail() { echo "  not ok - $*"; FAIL=$((FAIL+1)); }
 
-python3 "$FRAMEWORK_DIR/scripts/harness-auth.py" selftest >/dev/null && ok "selftest" || fail "selftest"
+mkdir "$TMP/codex-home"
+echo 'sentinel' > "$TMP/codex-home/auth.json"
+touch -t 203001010000 "$TMP/codex-home/auth.json"
+CODEX_HOME="$TMP/codex-home" python3 "$FRAMEWORK_DIR/scripts/harness-auth.py" selftest >/dev/null && ok "selftest ignores caller credentials" || fail "selftest depends on caller credentials"
+[ "$(cat "$TMP/codex-home/auth.json")" = sentinel ] && ok "selftest preserves caller credentials" || fail "selftest changed caller credentials"
 
 echo "ERROR: unexpected status 401 Unauthorized: auth error code: token_revoked" > "$TMP/c.log"
 out=$(python3 "$FRAMEWORK_DIR/scripts/harness-auth.py" scan "$TMP/data" "$TMP/c.log")
