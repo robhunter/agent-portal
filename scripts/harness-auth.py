@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import tempfile
+from unittest.mock import patch
 
 USAGE = """usage:
   harness-auth.py scan [--strict] <data-dir> <cycle-log>...   record failures; --strict matches only Codex's own error lines
@@ -129,16 +130,22 @@ def selftest():
     assert find_failures("    assert 'token_revoked' in reply", strict=True) == {}; ok += 1
     assert find_failures('API Error: 401 {"type":"authentication_error"}', strict=True) == {}; ok += 1
 
-    d = tempfile.mkdtemp()
-    log = os.path.join(d, "cycle.log")
-    with open(log, "w") as fh:
-        fh.write("[review-wrapper] running codex\n" + codex_401 + "\n")
-    assert scan(d, [log], now=1000.0) == {"codex": codex_401}; ok += 1
-    assert scan(d, [log], now=1060.0) == {}; ok += 1
-    entry = load(d)["codex"]
-    assert current(entry, "codex", cred_mtime=900.0); ok += 1
-    assert not current(entry, "codex", cred_mtime=2000.0); ok += 1
-    assert not current(None, "codex"); ok += 1
+    with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"CODEX_HOME": d}):
+        log = os.path.join(d, "cycle.log")
+        credential = os.path.join(d, "auth.json")
+        with open(log, "w") as fh:
+            fh.write("[review-wrapper] running codex\n" + codex_401 + "\n")
+        with open(credential, "w") as fh:
+            fh.write("{}")
+        os.utime(credential, (900, 900))
+        assert scan(d, [log], now=1000.0) == {"codex": codex_401}; ok += 1
+        assert scan(d, [log], now=1060.0) == {}; ok += 1
+        entry = load(d)["codex"]
+        assert current(entry, "codex"); ok += 1
+        os.utime(credential, (2000, 2000))
+        assert not current(entry, "codex"); ok += 1
+        assert scan(d, [log], now=2060.0) == {"codex": codex_401}; ok += 1
+        assert not current(None, "codex"); ok += 1
     print(f"selftest: {ok} passed")
 
 
