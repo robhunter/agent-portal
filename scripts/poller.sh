@@ -6,13 +6,19 @@
 # `poll.interval-seconds` it runs that command in the agent dir. The command
 # prints what is due, one key per line, and exits 0; an empty output means
 # nothing is due. Each key should change whenever the work it names changes
-# (e.g. carry a head commit or a verdict timestamp), because a new set of keys
-# is what starts a cycle.
+# (e.g. carry a head commit or a verdict timestamp), because a new key is what
+# starts a cycle.
 #
-# A cycle starts when the lock is free, something is due, and either the due set
-# differs from the one the last poller-started cycle saw, or that cycle ended
-# `poll.retry-seconds` ago with the same set still due (a harness error, a usage
-# limit). The lock is only looked at here, never taken: wake.sh takes it, and
+# A cycle starts when the lock is free and either
+#   - a key is due that the last poller-started cycle did not see. Keys that
+#     merely stay due (work waiting on a person) or drop out start nothing; a
+#     key that drops out and later comes back counts as new again; or
+#   - the last wake.sh cycle failed (harness exit != 0, or it never logged its
+#     end) and ended `poll.retry-seconds` ago, with something still due — a
+#     usage limit, say. wake.sh already retries transient errors in-cycle.
+# A cycle that succeeded is never re-run for an unchanged set: whatever it left
+# due is waiting on someone else, and their next action is a new key.
+# The lock is only looked at here, never taken: wake.sh takes it, and
 # only a free lock reaches wake.sh, so its stale-lock kill never fires on a long
 # cycle because of a poll.
 #
@@ -109,8 +115,38 @@ os.replace(path + '.tmp', path)
 PY
 }
 
+# Outcome of the newest wake.sh cycle since `$1` (epoch): "ok", "failed <end>",
+# or "unfinished" when none has logged its end. Only wake.sh's cycle_end carries
+# harness_exit; respond and telegram cycles also log cycle_end and are skipped.
+last_cycle() {
+  EVENTS="$DATA_DIR/logs/events.jsonl" SINCE="$1" python3 - <<'PY' 2>/dev/null || echo unfinished
+import json, os
+from datetime import datetime
+since, end = int(os.environ['SINCE']), None
+try:
+    lines = open(os.environ['EVENTS']).read().splitlines()[-500:]
+except OSError:
+    lines = []
+for line in reversed(lines):
+    try:
+        e = json.loads(line)
+    except ValueError:
+        continue
+    if e.get('type') == 'cycle_end' and 'harness_exit' in e:
+        end = (int(datetime.fromisoformat(e['ts']).timestamp()), int(e['harness_exit']))
+        break
+if end is None or end[0] < since:
+    print('unfinished')
+elif end[1] == 0:
+    print('ok')
+else:
+    print(f'failed {end[0]}')
+PY
+}
+
 last_err=""
-last_due=""
+last_due=""      # what the last poller-started cycle saw, for the status file
+seen=""          # its keys that are still due; anything else due is new
 last_launch=0
 ticks=0
 while true; do
@@ -120,11 +156,21 @@ while true; do
     if timeout "$CMD_TIMEOUT" bash -c "$AGENT_POLL_COMMAND" >"$OUT_FILE" 2>"$ERR_FILE"; then
       due="$(sed 's/^[[:space:]]*//;s/[[:space:]]*$//' "$OUT_FILE" | grep -v '^$' | LC_ALL=C sort -u)"
       now="$(date +%s)"
-      if [ "$running" = 0 ] && [ -n "$due" ] && \
-         { [ "$due" != "$last_due" ] || [ $((now - last_launch)) -ge "$RETRY" ]; }; then
+      seen="$(LC_ALL=C comm -12 <(printf '%s\n' "$seen") <(printf '%s\n' "$due") | grep -v '^$')"
+      new="$(LC_ALL=C comm -23 <(printf '%s\n' "$due") <(printf '%s\n' "$seen") | grep -v '^$')"
+      retry=0
+      if [ "$running" = 0 ] && [ -n "$due" ] && [ -z "$new" ] && [ "$last_launch" -gt 0 ]; then
+        outcome="$(last_cycle "$last_launch")"
+        case "$outcome" in
+          "failed "*) [ $((now - ${outcome#failed })) -ge "$RETRY" ] && retry=1 ;;
+          unfinished) [ $((now - last_launch)) -ge "$RETRY" ] && retry=1 ;;
+        esac
+      fi
+      if [ "$running" = 0 ] && [ -n "$due" ] && { [ -n "$new" ] || [ "$retry" = 1 ]; }; then
         nohup bash -c "$WAKE_CMD" >> "$DATA_DIR/logs/cycles/cron-wake.log" 2>&1 &
         disown
         last_due="$due"
+        seen="$due"
         last_launch="$now"
         running=1
         event work "Poller started a cycle: $(printf '%s\n' "$due" | wc -l | tr -d ' ') due ($(printf '%s\n' "$due" | head -n 5 | tr '\n' ' ' | cut -c1-200))"

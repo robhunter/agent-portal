@@ -435,7 +435,8 @@ fi
 CYCLE_END_EPOCH=$(date +%s)
 CYCLE_DURATION_S=$((CYCLE_END_EPOCH - CYCLE_START_EPOCH))
 CYCLE_DURATION_M=$((CYCLE_DURATION_S / 60))
-echo "{\"ts\":\"$(date -Iseconds)\",\"type\":\"cycle_end\",\"summary\":\"Cycle complete\",\"duration_s\":${CYCLE_DURATION_S},\"duration_m\":${CYCLE_DURATION_M}}" >> "$AGENT_DIR/$DATA_DIR/logs/events.jsonl"
+# harness_exit tells the poller whether to retry an unchanged due set (poller.sh).
+echo "{\"ts\":\"$(date -Iseconds)\",\"type\":\"cycle_end\",\"summary\":\"Cycle complete\",\"duration_s\":${CYCLE_DURATION_S},\"duration_m\":${CYCLE_DURATION_M},\"harness_exit\":${HARNESS_EXIT}}" >> "$AGENT_DIR/$DATA_DIR/logs/events.jsonl"
 step "cycle complete (${CYCLE_DURATION_M}m ${CYCLE_DURATION_S}s)"
 
 if [ "$HARNESS_EXIT" -eq 0 ]; then
