@@ -75,6 +75,8 @@ def test_parse_ts_failsafe(mod):
     assert mod.parse_ts("") == floor
     assert mod.parse_ts("not-a-timestamp") == floor
     assert mod.parse_ts(None) == floor
+    assert mod.parse_ts("0001-01-01T00:00:00+01:00") == floor
+    assert mod.parse_ts("9999-12-31T23:59:59-01:00") == floor
     # Selection must explicitly reconsider the fallback value, which sorts oldest.
     assert mod.parse_ts("garbage") < mod.parse_ts("2026-01-01T00:00:00+00:00")
     print("✓ parse_ts is fail-safe (empty/garbage/None -> oldest, never dropped)")
@@ -187,6 +189,8 @@ def test_cli_undated_entries():
             {"type": "work", "summary": "Event with an omitted timestamp."},
             {"ts": "", "type": "error", "summary": "Event with a blank timestamp."},
             {"ts": "invalid-date", "type": "dissonance", "summary": "Event with a malformed timestamp."},
+            {"ts": "0001-01-01T00:00:00+01:00", "type": "work", "summary": "Event before UTC minimum."},
+            {"ts": "9999-12-31T23:59:59-01:00", "type": "work", "summary": "Event after UTC maximum."},
         ]
         undated_events.extend(
             {"ts": value, "type": "work", "summary": f"Event with a {type(value).__name__} timestamp."}
@@ -195,20 +199,22 @@ def test_cli_undated_entries():
         with events.open("a") as f:
             for event in undated_events:
                 f.write(json.dumps(event) + "\n")
+            f.write(json.dumps({"ts": "2026-10-22T19:00:00Z", "type": "work", "summary": "Later event."}) + "\n")
 
         run()
         indexed, after_watermarks = snapshot()
-        assert len(indexed) == len(undated_events) + 3, f"CLI dropped undated entries: {indexed}"
+        assert len(indexed) == len(undated_events) + 4, f"CLI dropped entries: {indexed}"
         assert indexed[:2] == before
         assert {row[2] for row in indexed[2:]} == {
-            "Undated journal entry.", *(event["summary"] for event in undated_events)}
-        assert {row[1] for row in indexed[2:]} == {"", "invalid-date"}
-        assert after_watermarks == watermarks, "undated inputs changed a valid watermark"
+            "Undated journal entry.", "Later event.", *(event["summary"] for event in undated_events)}
+        assert {row[1] for row in indexed[2:]} == {
+            "", "invalid-date", "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00", "2026-10-22T19:00:00Z"}
+        assert after_watermarks == {**watermarks, "event_last_ts": "2026-10-22T19:00:00Z"}
 
         for args in ((), ("--reindex",)):
             output = run(*args)
             assert "Indexed: 0" in output, output
-            assert snapshot() == (indexed, watermarks), "repeat/reindex changed stored entries or watermarks"
+            assert snapshot() == (indexed, after_watermarks), "repeat/reindex changed stored entries or watermarks"
 
     print("✓ real CLI retains undated journal/events and deduplicates repeats and --reindex")
 

@@ -70,11 +70,11 @@ def parse_ts(s: str) -> datetime:
         return datetime.min.replace(tzinfo=timezone.utc)
     try:
         dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-    except (ValueError, TypeError):
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except (ValueError, TypeError, OverflowError):
         return datetime.min.replace(tzinfo=timezone.utc)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
 
 
 def select_new_entries(entries: list[dict], last_ts: str) -> tuple[list[dict], str]:
