@@ -106,7 +106,8 @@ async function main() {
     if (!args.dryRun) {
       fs.mkdirSync(itemsDir, { recursive: true });
       const destPath = path.join(itemsDir, `${item.id}.yaml`);
-      fs.writeFileSync(destPath, yaml.dump(item, { lineWidth: -1 }));
+      const { _validation, ...publishedItem } = item;
+      fs.writeFileSync(destPath, yaml.dump(publishedItem, { lineWidth: -1 }));
       if (path.resolve(yamlPath) !== path.resolve(destPath)) {
         try { fs.unlinkSync(yamlPath); } catch {}
       }
