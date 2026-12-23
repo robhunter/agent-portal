@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // publish-content.js — Validate a drafted content item and either move it
-// into <dataDir>/content/items/ (pass) or quarantine it under
+// into the configured library directory (pass) or quarantine it under
 // <dataDir>/content/rejected/ with a _validation block (fail).
 //
 // Usage: node publish-content.js <yaml-path> [--agent-dir <dir>] [--dry-run] [--skip-fetch]
@@ -34,12 +34,11 @@ function usage(stream = process.stderr) {
   stream.write('Usage: publish-content.js <yaml-path> [--agent-dir <dir>] [--dry-run] [--skip-fetch] [--skip-extraction] [--json]\n');
 }
 
-function readDataDirFromConfig(agentDir) {
+function readConfig(agentDir) {
   const cfgPath = path.join(agentDir, 'portal.config.json');
   try {
-    const c = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
-    return c.dataDir || '.';
-  } catch { return process.env.DATA_DIR || '.'; }
+    return JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) || {};
+  } catch { return { dataDir: process.env.DATA_DIR || '.' }; }
 }
 
 function formatErrors(errors) {
@@ -58,10 +57,13 @@ async function main() {
 
   const yamlPath = path.resolve(args.positional[0]);
   const agentDir = args.agentDir ? path.resolve(args.agentDir) : process.cwd();
-  const dataDir = readDataDirFromConfig(agentDir);
+  const config = readConfig(agentDir);
+  const dataDir = config.dataDir || '.';
   const dataRoot = path.join(agentDir, dataDir);
   const sourcesPath = path.join(dataRoot, 'config', 'sources.yaml');
-  const itemsDir = path.join(dataRoot, 'content', 'items');
+  const libraryConfig = config.features && config.features.library;
+  const libraryDataDir = (typeof libraryConfig === 'object' && libraryConfig && libraryConfig.dataDir) || 'content/items';
+  const itemsDir = path.join(dataRoot, libraryDataDir);
   const rejectedDir = path.join(dataRoot, 'content', 'rejected');
 
   // Load the draft YAML

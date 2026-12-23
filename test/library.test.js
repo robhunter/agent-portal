@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { spawnSync } = require('child_process');
 const { createServer } = require('../lib/server');
 
 const fixturesDir = path.join(__dirname, 'fixtures');
@@ -49,6 +50,31 @@ function fetchJSON(port, urlPath, options = {}) {
 }
 
 describe('GET /api/library', () => {
+  it('serves an item published to a custom library directory', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'library-publish-'));
+    const config = { agentDir: dir, dataDir: 'data', features: { library: { dataDir: 'reading/items' } } };
+    const routes = {};
+    let server;
+    try {
+      fs.mkdirSync(path.join(dir, 'data/config'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'portal.config.json'), JSON.stringify(config));
+      fs.writeFileSync(path.join(dir, 'data/config/sources.yaml'), 'sources:\n  - id: source\n    status: approved\n    url: https://example.com\n');
+      const draft = path.join(dir, 'draft.yaml');
+      fs.writeFileSync(draft, 'id: sample\ntitle: Sample\ncategory: books\nsource: source\nsource_url: https://example.com/item\nstatus: linked\n');
+      const result = spawnSync(process.execPath, [path.join(__dirname, '../scripts/publish-content.js'), draft, '--agent-dir', dir, '--skip-fetch', '--skip-extraction'], { encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      require('../lib/routes/library').register(routes, config);
+      server = createServer(config, { routes, getHTML: () => '' });
+      await new Promise(resolve => server.listen(0, resolve));
+      const response = await fetchJSON(server.address().port, '/api/library');
+      assert.equal(response.status, 200);
+      assert.ok(response.data.some(item => item.id === 'sample'));
+    } finally {
+      if (server) await new Promise(resolve => server.close(resolve));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('returns content items with feedback status', async () => {
     const { server } = createLibraryServer();
     await new Promise(resolve => server.listen(0, resolve));
