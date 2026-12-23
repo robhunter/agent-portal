@@ -66,3 +66,19 @@ test('a quarantine write failure preserves the draft', () => fixture(dir => {
   assert.equal(result.status, 2);
   assert.deepEqual(yaml.load(fs.readFileSync(result.draft, 'utf8')).id, '../escaped');
 }));
+
+test('corrected quarantine retries publish without stale rejection diagnostics', () => fixture(dir => {
+  const rejected = run(dir, { ...valid, source_url: 'https://unapproved.example/item' });
+  assert.equal(rejected.status, 1, rejected.stderr);
+  const rejectedPath = JSON.parse(rejected.stdout).path;
+  const item = yaml.load(fs.readFileSync(rejectedPath, 'utf8'));
+  assert.ok(item._validation.errors.length);
+  item.source_url = valid.source_url;
+  fs.writeFileSync(rejectedPath, yaml.dump(item));
+
+  const retry = spawnSync(process.execPath, [cli, rejectedPath, '--agent-dir', dir, '--skip-fetch', '--skip-extraction', '--json'], { encoding: 'utf8' });
+  assert.equal(retry.status, 0, retry.stderr);
+  const published = yaml.load(fs.readFileSync(JSON.parse(retry.stdout).path, 'utf8'));
+  assert.deepEqual(published, valid);
+  assert.equal(fs.existsSync(rejectedPath), false);
+}));
