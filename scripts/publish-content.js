@@ -9,7 +9,8 @@
 const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
-const { validateItem } = require('../lib/content-validator');
+const { randomUUID } = require('crypto');
+const { validateItem, isSafeItemId } = require('../lib/content-validator');
 
 function parseArgs(argv) {
   const args = {
@@ -93,7 +94,7 @@ async function main() {
   // (Type B / Type E scoring). Same shape regardless of pass/fail.
   const result = {
     ok,
-    id: item.id || null,
+    id: item?.id || null,
     errors,
     warnings,
     extractor: extractor || null,
@@ -125,7 +126,7 @@ async function main() {
   // Validation failed
   if (!args.dryRun) {
     fs.mkdirSync(rejectedDir, { recursive: true });
-    const rejectedId = item.id || `unknown-${Date.now()}`;
+    const rejectedId = isSafeItemId(item?.id) ? item.id : `unknown-${randomUUID()}`;
     const rejectedPath = path.join(rejectedDir, `${rejectedId}.yaml`);
     const enriched = {
       ...item,
@@ -141,7 +142,7 @@ async function main() {
   if (args.json) {
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   } else {
-    process.stderr.write(`FAIL '${item.id || '(no id)'}' (${errors.length} error${errors.length === 1 ? '' : 's'}):\n`);
+    process.stderr.write(`FAIL '${item?.id || '(no id)'}' (${errors.length} error${errors.length === 1 ? '' : 's'}):\n`);
     process.stderr.write(formatErrors(errors) + '\n');
     if (args.dryRun) process.stderr.write('(dry-run: no filesystem changes)\n');
     else process.stderr.write(`-> quarantined at ${result.path}\n`);
