@@ -97,3 +97,22 @@ test('corrected quarantine retries publish without stale rejection diagnostics',
   assert.deepEqual(published, valid);
   assert.equal(fs.existsSync(rejectedPath), false);
 }));
+
+test('malformed URL collections are quarantined with field-specific errors', () => fixture(dir => {
+  for (const field of ['sources', 'references']) {
+    for (const [value, errorField] of [
+      ['broken', field], [null, field], [[null], `${field}[0].url`],
+      [[{ name: 'Missing' }], `${field}[0].url`],
+      [[{ url: 42 }], `${field}[0].url`], [[{ url: '  ' }], `${field}[0].url`],
+    ]) {
+      const result = run(dir, { ...valid, [field]: value });
+      assert.equal(result.status, 1, result.stderr);
+      const output = JSON.parse(result.stdout);
+      assert.ok(output.errors.some(e => e.field === errorField));
+      assert.ok(yaml.load(fs.readFileSync(output.path, 'utf8'))._validation.errors.some(e => e.field === errorField));
+      assert.equal(fs.existsSync(path.join(dir, 'content/items/valid-item.yaml')), false);
+    }
+  }
+  const result = run(dir, { ...valid, sources: [{ name: 'Source', url: valid.source_url }], references: [] });
+  assert.equal(result.status, 0, result.stderr);
+}));
