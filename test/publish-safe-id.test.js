@@ -59,6 +59,21 @@ test('valid IDs retain publication and rejection names, and dry runs leave the d
   assert.equal(JSON.parse(result.stdout).path, path.join(dir, 'content/rejected/valid-item.yaml'));
 }));
 
+test('publishes to the configured library directory under the data root', () => fixture(dir => {
+  fs.mkdirSync(path.join(dir, 'data'));
+  fs.renameSync(path.join(dir, 'config'), path.join(dir, 'data/config'));
+  fs.writeFileSync(path.join(dir, 'portal.config.json'), JSON.stringify({
+    dataDir: 'data', features: { library: { dataDir: 'reading/items' } },
+  }));
+  const result = run(dir, valid);
+  assert.equal(result.status, 0, result.stderr);
+  const destination = path.join(dir, 'data/reading/items/valid-item.yaml');
+  assert.equal(JSON.parse(result.stdout).path, destination);
+  assert.deepEqual(yaml.load(fs.readFileSync(destination, 'utf8')), valid);
+  assert.equal(fs.existsSync(path.join(dir, 'data/content/items/valid-item.yaml')), false);
+  assert.equal(fs.existsSync(result.draft), false);
+}));
+
 test('a quarantine write failure preserves the draft', () => fixture(dir => {
   fs.mkdirSync(path.join(dir, 'content'));
   fs.writeFileSync(path.join(dir, 'content/rejected'), 'not a directory');

@@ -1,6 +1,6 @@
 #!/bin/bash
 # scripts/publish-content.sh — Validate a drafted content item and publish it
-# into <dataDir>/content/items/ (pass) or quarantine to
+# into the configured library directory (pass) or quarantine to
 # <dataDir>/content/rejected/ (fail).
 #
 # Usage: publish-content.sh <agent-dir> <yaml-path> [--dry-run] [--skip-fetch]
