@@ -28,6 +28,17 @@ function run(dir, item, extra = []) {
 
 const valid = { id: 'valid-item', title: 'Title', category: 'books', source: 'source', source_url: 'https://example.com/item', status: 'linked' };
 
+test('invalid primary URLs are quarantined instead of published', () => fixture(dir => {
+  for (const source_url of [false, 0, true, 42, [], {}, '  ']) {
+    const result = run(dir, { ...valid, source_url });
+    assert.equal(result.status, 1, result.stderr);
+    const output = JSON.parse(result.stdout);
+    assert.ok(output.errors.some(e => e.field === 'source_url'));
+    assert.ok(yaml.load(fs.readFileSync(output.path, 'utf8'))._validation.errors.some(e => e.field === 'source_url'));
+    assert.equal(fs.existsSync(path.join(dir, 'content/items/valid-item.yaml')), false);
+  }
+}));
+
 test('invalid IDs cannot select the publish or quarantine path', () => fixture(dir => {
   for (const id of ['../escaped', '../../escaped', 'nested/item', 'nested\\item', 'a..b', 'bad\0id', 42, ['item']]) {
     for (const source_url of [valid.source_url, 'https://unapproved.example/item']) {
