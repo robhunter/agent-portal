@@ -28,6 +28,22 @@ function run(dir, item, extra = []) {
 
 const valid = { id: 'valid-item', title: 'Title', category: 'books', source: 'source', source_url: 'https://example.com/item', status: 'linked' };
 
+test('invalid titles are quarantined and corrected titles publish', () => fixture(dir => {
+  for (const title of [42, false, true, [], {}, '  ', '', null]) {
+    const result = run(dir, { ...valid, title });
+    assert.equal(result.status, 1, result.stderr);
+    const output = JSON.parse(result.stdout);
+    assert.ok(output.errors.some(e => e.field === 'title'));
+    const rejected = yaml.load(fs.readFileSync(output.path, 'utf8'));
+    assert.deepEqual(rejected.title, title);
+    assert.ok(rejected._validation.errors.some(e => e.field === 'title'));
+    assert.equal(fs.existsSync(path.join(dir, 'content/items/valid-item.yaml')), false);
+  }
+  const result = run(dir, { ...valid, title: 'A valid title' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(yaml.load(fs.readFileSync(JSON.parse(result.stdout).path, 'utf8')).title, 'A valid title');
+}));
+
 test('invalid primary URLs are quarantined instead of published', () => fixture(dir => {
   for (const source_url of [false, 0, true, 42, [], {}, '  ']) {
     const result = run(dir, { ...valid, source_url });
