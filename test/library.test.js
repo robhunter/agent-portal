@@ -398,6 +398,33 @@ describe('POST /api/feedback/library/:id/report', () => {
     fs.rmSync(tmpDir, { recursive: true });
   });
 
+  it('rejects malformed report values without moving the item or stopping the server', async () => {
+    const tmpDir = buildAgent();
+    const { server } = createLibraryServer({ agentDir: tmpDir });
+    await new Promise(r => server.listen(0, r));
+    try {
+      const port = server.address().port;
+      for (const body of [null, [], 42, { reason: 42 }, { reason: {} },
+        { reason: 'bad', category: 42 }, { reason: 'bad', category: [] }]) {
+        const response = await fetchJSON(port, '/api/feedback/library/heat-1995/report', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        assert.equal(response.status, 400);
+        assert.ok(response.data.error);
+        assert.ok(fs.existsSync(path.join(tmpDir, 'content', 'items', 'heat-1995.yaml')));
+        assert.ok(!fs.existsSync(path.join(tmpDir, 'content', 'reported', 'heat-1995.yaml')));
+      }
+      const response = await fetchJSON(port, '/api/feedback/library/heat-1995/report', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'bad', category: 'language' }),
+      });
+      assert.equal(response.status, 200);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects whitespace-only reason', async () => {
     const tmpDir = buildAgent();
     const { server } = createLibraryServer({ agentDir: tmpDir });
