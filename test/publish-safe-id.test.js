@@ -28,6 +28,19 @@ function run(dir, item, extra = []) {
 
 const valid = { id: 'valid-item', title: 'Title', category: 'books', source: 'source', source_url: 'https://example.com/item', status: 'linked' };
 
+test('malformed tags are quarantined and valid tags publish', () => fixture(dir => {
+  for (const tags of ['fiction', null, {}, [42], ['fiction', false]]) {
+    const result = run(dir, { ...valid, metadata: { tags } });
+    assert.equal(result.status, 1, result.stderr);
+    const output = JSON.parse(result.stdout);
+    assert.ok(output.errors.some(e => e.field.startsWith('metadata.tags')));
+    assert.equal(fs.existsSync(path.join(dir, 'content/items/valid-item.yaml')), false);
+  }
+  const result = run(dir, { ...valid, metadata: { tags: ['fiction', 'mystery'] } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(yaml.load(fs.readFileSync(JSON.parse(result.stdout).path, 'utf8')).metadata.tags, ['fiction', 'mystery']);
+}));
+
 test('invalid titles are quarantined and corrected titles publish', () => fixture(dir => {
   for (const title of [42, false, true, [], {}, '  ', '', null]) {
     const result = run(dir, { ...valid, title });
