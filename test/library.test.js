@@ -355,6 +355,28 @@ describe('POST /api/feedback/library/:id/report', () => {
     fs.rmSync(tmpDir, { recursive: true });
   });
 
+  it('preserves YAML-sensitive IDs and reasons in report feedback', async () => {
+    const tmpDir = buildAgent();
+    const { server } = createLibraryServer({ agentDir: tmpDir });
+    await new Promise(r => server.listen(0, r));
+    try {
+      for (const id of ['true', 'a: b']) {
+        fs.writeFileSync(path.join(tmpDir, 'content', 'items', id + '.yaml'), require('js-yaml').dump({ id, title: 'Example' }));
+        const reason = 'Wrong item:\n\n  quoted "title"\n# detail';
+        const { status } = await fetchJSON(server.address().port, `/api/feedback/library/${encodeURIComponent(id)}/report`, {
+          method: 'POST', body: JSON.stringify({ reason }),
+        });
+        assert.equal(status, 200);
+        const feedback = require('js-yaml').load(fs.readFileSync(path.join(tmpDir, 'input', 'feedback', id + '.report.yaml'), 'utf8'));
+        assert.equal(feedback.item, id);
+        assert.equal(feedback.report.reason, reason);
+      }
+    } finally {
+      await new Promise(r => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it('defaults category to "other" when omitted', async () => {
     const tmpDir = buildAgent();
     const { server } = createLibraryServer({ agentDir: tmpDir });
