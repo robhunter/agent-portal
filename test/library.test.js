@@ -425,6 +425,54 @@ describe('POST /api/feedback/library/:id/report', () => {
     }
   });
 
+  it('preserves the active item on storage errors and accepts a retry', async (t) => {
+    for (const failure of ['reported directory', 'feedback destination', 'unlink']) {
+      const tmpDir = buildAgent();
+      const itemPath = path.join(tmpDir, 'content', 'items', 'heat-1995.yaml');
+      const reportedDir = path.join(tmpDir, 'content', 'reported');
+      const feedbackDir = path.join(tmpDir, 'input', 'feedback');
+      const feedbackPath = path.join(feedbackDir, 'heat-1995.report.yaml');
+      const { server } = createLibraryServer({ agentDir: tmpDir });
+      await new Promise(r => server.listen(0, r));
+      let unlinkMock;
+      try {
+        if (failure === 'reported directory') fs.writeFileSync(reportedDir, 'blocked');
+        if (failure === 'feedback destination') {
+          fs.mkdirSync(feedbackPath, { recursive: true });
+        }
+        if (failure === 'unlink') {
+          const unlink = fs.unlinkSync;
+          unlinkMock = t.mock.method(fs, 'unlinkSync', function (file) {
+            if (file === itemPath) throw new Error('unlink failed');
+            return unlink.apply(this, arguments);
+          });
+        }
+        const request = () => fetchJSON(server.address().port, '/api/feedback/library/heat-1995/report', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: 'wrong edition', category: 'language' }),
+        });
+        assert.equal((await request()).status, 500, failure);
+        assert.ok(fs.existsSync(itemPath), failure);
+        if (failure === 'unlink') {
+          assert.ok(fs.existsSync(feedbackPath), 'processing signal remains after unlink failure');
+          unlinkMock.mock.restore();
+        } else if (failure === 'reported directory') {
+          fs.unlinkSync(reportedDir);
+        } else {
+          fs.rmdirSync(feedbackPath);
+        }
+        assert.equal((await request()).status, 200, failure);
+        assert.ok(!fs.existsSync(itemPath), failure);
+        const report = require('js-yaml').load(fs.readFileSync(feedbackPath, 'utf8'));
+        assert.equal(report.report.reason.trim(), 'wrong edition');
+      } finally {
+        if (unlinkMock) unlinkMock.mock.restore();
+        await new Promise(resolve => server.close(resolve));
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }
+  });
+
   it('rejects whitespace-only reason', async () => {
     const tmpDir = buildAgent();
     const { server } = createLibraryServer({ agentDir: tmpDir });
