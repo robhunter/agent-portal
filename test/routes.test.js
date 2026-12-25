@@ -1312,6 +1312,25 @@ describe('POST /api/feedback/:filename', () => {
     assert.ok(data.error.includes('Rating must be'));
   });
 
+  it('rejects malformed ratings without replacing feedback and accepts string votes', async () => {
+    const feedbackPath = path.join(tmpDir, 'input', 'feedback', 'strict.feedback.yaml');
+    fs.writeFileSync(feedbackPath, 'original feedback\n');
+    for (const rating of ['2junk', '1.5', 'no', 0, false, [], {}]) {
+      const result = await fetchJSON(port, '/api/feedback/strict.md', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating, notes: 'keep this' }),
+      });
+      assert.equal(result.status, 400);
+      assert.equal(fs.readFileSync(feedbackPath, 'utf8'), 'original feedback\n');
+    }
+    const valid = await fetchJSON(port, '/api/feedback/strict.md', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rating: '2' }),
+    });
+    assert.equal(valid.status, 200);
+    assert.equal(yaml.load(fs.readFileSync(feedbackPath, 'utf8')).rating, 'up');
+  });
+
   it('rejects empty feedback', async () => {
     const { status, data } = await fetchJSON(port, '/api/feedback/test.md', {
       method: 'POST',
