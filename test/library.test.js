@@ -224,6 +224,34 @@ describe('GET /api/library/:id', () => {
 });
 
 describe('POST /api/feedback/library/:id', () => {
+  it('preserves YAML-sensitive IDs and multiline notes in feedback and detail', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'library-rating-'));
+    const { server } = createLibraryServer({ agentDir: tmpDir });
+    try {
+      fs.mkdirSync(path.join(tmpDir, 'content/items'), { recursive: true });
+      await new Promise(resolve => server.listen(0, resolve));
+      for (const id of ['true', 'name: value']) {
+        fs.writeFileSync(path.join(tmpDir, 'content/items', id + '.yaml'), require('js-yaml').dump({ id, title: 'Example' }));
+        const notes = 'First line\n\nSecond: line';
+        const url = `/api/feedback/library/${encodeURIComponent(id)}`;
+        const response = await fetchJSON(server.address().port, url, {
+          method: 'POST', body: JSON.stringify({ rating: 'up', notes }),
+        });
+        assert.equal(response.status, 200);
+        const feedback = require('js-yaml').load(fs.readFileSync(path.join(tmpDir, 'input/feedback', id + '.feedback.yaml'), 'utf8'));
+        assert.equal(feedback.item, id);
+        assert.equal(feedback.notes, notes);
+        const detail = await fetchJSON(server.address().port, `/api/library/${encodeURIComponent(id)}`);
+        assert.equal(detail.status, 200);
+        assert.equal(detail.data.feedback.item, id);
+        assert.equal(detail.data.feedback.notes, notes);
+      }
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it('creates feedback file with thumbs up', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'library-test-'));
     // Copy an item fixture
