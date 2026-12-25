@@ -1141,6 +1141,48 @@ describe('DELETE /api/output/:filename', () => {
     assert.ok(!fs.existsSync(path.join(tmpDir, 'output', 'delete-me.md')));
     assert.ok(!fs.existsSync(path.join(tmpDir, 'input', 'feedback', 'delete-me.feedback.yaml')));
   });
+
+  it('removes processed feedback so a replacement starts unreviewed', async () => {
+    const outputPath = path.join(tmpDir, 'output', 'replacement.md');
+    const feedbackDir = path.join(tmpDir, 'input', 'feedback');
+    const processedDir = path.join(feedbackDir, 'processed');
+    fs.mkdirSync(processedDir, { recursive: true });
+    fs.writeFileSync(outputPath, 'Original');
+    fs.writeFileSync(path.join(feedbackDir, 'replacement.feedback.yaml'), 'rating: up\n');
+    fs.writeFileSync(path.join(processedDir, 'replacement.feedback.yaml'), 'rating: down\n');
+
+    const deleted = await fetchJSON(port, '/api/output/replacement.md', { method: 'DELETE' });
+    assert.equal(deleted.status, 200);
+    fs.writeFileSync(outputPath, 'Replacement');
+    const list = await fetchJSON(port, '/api/outputs');
+    const replacement = list.data.find(item => item.filename === 'replacement.md');
+    assert.equal(replacement.reviewed, false);
+    assert.equal(replacement.rating, null);
+    assert.equal((await fetchJSON(port, '/api/feedback/replacement.md')).status, 404);
+  });
+
+  it('keeps the output available for retry if processed feedback cannot be removed', async () => {
+    const outputPath = path.join(tmpDir, 'output', 'retry.md');
+    const feedbackDir = path.join(tmpDir, 'input', 'feedback');
+    const processedPath = path.join(feedbackDir, 'processed', 'retry.feedback.yaml');
+    fs.mkdirSync(path.dirname(processedPath), { recursive: true });
+    fs.writeFileSync(outputPath, 'Report');
+    fs.writeFileSync(processedPath, 'rating: down\n');
+    const unlink = fs.unlinkSync;
+    try {
+      fs.unlinkSync = function (file, ...args) {
+        if (file === processedPath) throw new Error('blocked');
+        return unlink.call(this, file, ...args);
+      };
+      const failed = await fetchJSON(port, '/api/output/retry.md', { method: 'DELETE' });
+      assert.equal(failed.status, 500);
+      assert.equal(fs.readFileSync(outputPath, 'utf8'), 'Report');
+    } finally {
+      fs.unlinkSync = unlink;
+    }
+    assert.equal((await fetchJSON(port, '/api/output/retry.md', { method: 'DELETE' })).status, 200);
+    assert.equal(fs.existsSync(processedPath), false);
+  });
 });
 
 // --- Feedback routes ---
