@@ -1282,6 +1282,38 @@ describe('POST /api/feedback/:filename', () => {
 });
 
 describe('GET /api/feedback/:filename', () => {
+  it('reads processed feedback and prefers a newer active review', async () => {
+    const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'output-feedback-'));
+    const feedbackDir = path.join(agentDir, 'input', 'feedback');
+    const processedDir = path.join(feedbackDir, 'processed');
+    fs.mkdirSync(processedDir, { recursive: true });
+    fs.mkdirSync(path.join(agentDir, 'output'));
+    fs.writeFileSync(path.join(agentDir, 'output', 'report.md'), 'Report');
+    fs.writeFileSync(path.join(processedDir, 'report.feedback.yaml'), 'rating: down\nnotes: Earlier review\n');
+    const { server } = createTestServer({ agentDir, features: { outputs: true, feedback: true } });
+    await new Promise(resolve => server.listen(0, resolve));
+    try {
+      const port = server.address().port;
+      const list = await fetchJSON(port, '/api/outputs');
+      assert.equal(list.data[0].reviewed, true);
+      assert.equal(list.data[0].rating, 'down');
+      const processed = await fetchJSON(port, '/api/feedback/report.md');
+      assert.equal(processed.status, 200);
+      assert.match(processed.data.content, /Earlier review/);
+      const posted = await fetchJSON(port, '/api/feedback/report.md', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating: 2, notes: 'New review' }),
+      });
+      assert.equal(posted.status, 200);
+      const active = await fetchJSON(port, '/api/feedback/report.md');
+      assert.equal(active.status, 200);
+      assert.match(active.data.content, /New review/);
+    } finally {
+      server.close();
+      fs.rmSync(agentDir, { recursive: true, force: true });
+    }
+  });
+
   it('returns existing feedback', async () => {
     const result = createTestServer({ features: { feedback: true } });
     const server = result.server;
