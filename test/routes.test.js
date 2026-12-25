@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const yaml = require('js-yaml');
 const { createServer } = require('../lib/server');
 
 // Create a test server with fixtures
@@ -1188,6 +1189,23 @@ describe('POST /api/feedback/:filename', () => {
     assert.equal(status, 200);
     const content = fs.readFileSync(path.join(tmpDir, 'input', 'feedback', 'bad-output.feedback.yaml'), 'utf-8');
     assert.ok(content.includes('rating: down'));
+  });
+
+  it('preserves YAML-sensitive output filenames in feedback', async () => {
+    for (const filename of ['draft: notes.md', 'draft #1.md']) {
+      const notes = 'First line\nSecond: line';
+      const { status } = await fetchJSON(port, `/api/feedback/${encodeURIComponent(filename)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating: 2, notes }),
+      });
+      assert.equal(status, 200);
+      const feedbackFile = filename.replace('.md', '.feedback.yaml');
+      const feedback = yaml.load(fs.readFileSync(path.join(tmpDir, 'input', 'feedback', feedbackFile), 'utf8'));
+      assert.equal(feedback.output, filename);
+      assert.equal(feedback.rating, 'up');
+      assert.equal(feedback.notes.trimEnd(), notes);
+    }
   });
 
   it('creates feedback with notes only (no rating)', async () => {
