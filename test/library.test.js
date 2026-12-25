@@ -224,6 +224,41 @@ describe('GET /api/library/:id', () => {
 });
 
 describe('POST /api/feedback/library/:id', () => {
+  it('preserves existing feedback when a replacement write fails and accepts a retry', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'library-rating-storage-'));
+    const feedbackDir = path.join(tmpDir, 'input/feedback');
+    const feedbackPath = path.join(feedbackDir, 'sample.feedback.yaml');
+    fs.mkdirSync(feedbackDir, { recursive: true });
+    const original = 'item: sample\nrating: up\n';
+    fs.writeFileSync(feedbackPath, original);
+    const { server } = createLibraryServer({ agentDir: tmpDir });
+    const write = fs.writeFileSync;
+    try {
+      await new Promise(resolve => server.listen(0, resolve));
+      fs.writeFileSync = function (file, ...args) {
+        if (String(file).startsWith(feedbackPath + '.') && String(file).endsWith('.tmp')) {
+          write.call(fs, file, 'partial');
+          throw new Error('simulated write failure');
+        }
+        return write.call(fs, file, ...args);
+      };
+      const request = () => fetchJSON(server.address().port, '/api/feedback/library/sample', {
+        method: 'POST', body: JSON.stringify({ rating: 'down' }),
+      });
+      const failed = await request();
+      assert.equal(failed.status, 500);
+      assert.equal(fs.readFileSync(feedbackPath, 'utf8'), original);
+      assert.deepEqual(fs.readdirSync(feedbackDir), ['sample.feedback.yaml']);
+      fs.writeFileSync = write;
+      assert.equal((await request()).status, 200);
+      assert.equal(require('js-yaml').load(fs.readFileSync(feedbackPath, 'utf8')).rating, 'down');
+    } finally {
+      fs.writeFileSync = write;
+      await new Promise(resolve => server.close(resolve));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it('preserves YAML-sensitive IDs and multiline notes in feedback and detail', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'library-rating-'));
     const { server } = createLibraryServer({ agentDir: tmpDir });
