@@ -1221,6 +1221,45 @@ describe('POST /api/feedback/:filename', () => {
     assert.ok(content.includes('Just a comment'));
   });
 
+  it('preserves existing feedback when replacement fails and permits retry', async () => {
+    const feedbackPath = path.join(tmpDir, 'input', 'feedback', 'retry.feedback.yaml');
+    fs.writeFileSync(feedbackPath, 'original feedback\n');
+    const originalWrite = fs.writeFileSync;
+    fs.writeFileSync = function (filename, ...args) {
+      if (String(filename).startsWith(feedbackPath + '.') && String(filename).endsWith('.tmp')) {
+        originalWrite.call(fs, filename, 'partial');
+        throw new Error('simulated write failure');
+      }
+      return originalWrite.call(fs, filename, ...args);
+    };
+    const request = () => fetchJSON(port, '/api/feedback/retry.md', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rating: 2 }),
+    });
+    try {
+      const failed = await request();
+      assert.equal(failed.status, 500);
+      assert.equal(failed.data.error, 'Failed to store feedback');
+      assert.equal(fs.readFileSync(feedbackPath, 'utf8'), 'original feedback\n');
+      assert.deepEqual(fs.readdirSync(path.dirname(feedbackPath)).filter(f => f.startsWith('retry.feedback.yaml.')), []);
+    } finally {
+      fs.writeFileSync = originalWrite;
+    }
+    const retry = await request();
+    assert.equal(retry.status, 200);
+    assert.equal(yaml.load(fs.readFileSync(feedbackPath, 'utf8')).rating, 'up');
+  });
+
+  it('reports a blocked feedback destination as a storage error', async () => {
+    fs.mkdirSync(path.join(tmpDir, 'input', 'feedback', 'blocked.feedback.yaml'));
+    const result = await fetchJSON(port, '/api/feedback/blocked.md', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rating: 2 }),
+    });
+    assert.equal(result.status, 500);
+    assert.equal(result.data.error, 'Failed to store feedback');
+  });
+
   it('rejects invalid rating', async () => {
     const { status, data } = await fetchJSON(port, '/api/feedback/test.md', {
       method: 'POST',
