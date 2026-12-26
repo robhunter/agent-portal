@@ -495,6 +495,30 @@ describe('POST /api/preferences', () => {
 });
 
 describe('PUT /api/preferences', () => {
+  it('rejects fractional indices without changing preferences', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prefs-index-'));
+    const memDir = path.join(tmpDir, 'memory');
+    fs.mkdirSync(memDir, { recursive: true });
+    const prefsFile = path.join(memDir, 'preferences.yaml');
+    fs.copyFileSync(path.join(fixturesDir, 'memory', 'preferences.yaml'), prefsFile);
+    const original = fs.readFileSync(prefsFile, 'utf8');
+    const { server } = createTestSvr(tmpDir);
+    await new Promise(r => server.listen(0, r));
+    try {
+      for (const method of ['PUT', 'DELETE']) {
+        const response = await fetchJSON(server.address().port, '/api/preferences', {
+          method,
+          body: JSON.stringify({ category: 'books', section: 'likes', index: 0.5, text: 'replacement' }),
+        });
+        assert.equal(response.status, 400);
+        assert.equal(fs.readFileSync(prefsFile, 'utf8'), original);
+      }
+    } finally {
+      await new Promise(r => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it('updates entry by category + section + index', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prefs-put-'));
     const memDir = path.join(tmpDir, 'memory');
