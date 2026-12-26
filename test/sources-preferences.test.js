@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const yaml = require('js-yaml');
 const { createServer } = require('../lib/server');
 
 const fixturesDir = path.join(__dirname, 'fixtures');
@@ -463,6 +464,43 @@ describe('DELETE /api/preferences', () => {
 });
 
 describe('POST /api/preferences/category-request', () => {
+  it('rejects path separators and preserves YAML-sensitive category text', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cat-req-safe-'));
+    const { server } = createTestSvr(tmpDir);
+    await new Promise(r => server.listen(0, r));
+    const port = server.address().port;
+    try {
+      for (const category of ['x/../../escaped', 'x\\..\\escaped', '   ']) {
+        const res = await fetchJSON(port, '/api/preferences/category-request', {
+          method: 'POST', body: JSON.stringify({ category, context: 'context' }),
+        });
+        assert.equal(res.status, 400);
+      }
+      assert.equal(fs.existsSync(path.join(tmpDir, 'escaped.feedback.yaml')), false);
+      const category = 'Books: #1';
+      const context = 'First line\n  second line';
+      const res = await fetchJSON(port, '/api/preferences/category-request', {
+        method: 'POST', body: JSON.stringify({ category, context }),
+      });
+      assert.equal(res.status, 200);
+      const saved = yaml.load(fs.readFileSync(path.join(tmpDir, 'input', 'feedback', 'category-books:-#1.feedback.yaml'), 'utf8'));
+      assert.equal(saved.category, 'books:-#1');
+      assert.equal(saved.context, context);
+      const prefs = yaml.load(fs.readFileSync(path.join(tmpDir, 'memory', 'preferences.yaml'), 'utf8'));
+      assert.deepEqual(prefs.preferences['books:-#1'], { likes: [], dislikes: [] });
+      const inherited = await fetchJSON(port, '/api/preferences/category-request', {
+        method: 'POST', body: JSON.stringify({ category: '__proto__', context: 'context' }),
+      });
+      assert.equal(inherited.status, 200);
+      const updatedPrefs = yaml.load(fs.readFileSync(path.join(tmpDir, 'memory', 'preferences.yaml'), 'utf8'));
+      assert.ok(Object.hasOwn(updatedPrefs.preferences, '__proto__'));
+      assert.deepEqual(updatedPrefs.preferences.__proto__, { likes: [], dislikes: [] });
+    } finally {
+      await new Promise(r => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it('writes feedback file and creates empty category', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cat-req-'));
     const memDir = path.join(tmpDir, 'memory');
