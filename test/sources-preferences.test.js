@@ -366,6 +366,52 @@ describe('GET /api/preferences', () => {
 });
 
 describe('POST /api/preferences', () => {
+  it('preserves saved preferences when a replacement write fails and allows retry', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prefs-write-'));
+    const memDir = path.join(tmpDir, 'memory');
+    fs.mkdirSync(memDir);
+    const prefsFile = path.join(memDir, 'preferences.yaml');
+    const original = 'preferences:\n  books:\n    likes: []\n    dislikes: []\n';
+    fs.writeFileSync(prefsFile, original, { mode: 0o600 });
+    const { server } = createTestSvr(tmpDir);
+    await new Promise(r => server.listen(0, r));
+    const port = server.address().port;
+    const write = fs.writeFileSync;
+    const rename = fs.renameSync;
+    const request = () => fetchJSON(port, '/api/preferences', {
+      method: 'POST', body: JSON.stringify({ category: 'books', section: 'likes', text: 'A new preference' }),
+    });
+    try {
+      fs.writeFileSync = function (file, ...args) {
+        if (String(file).startsWith(prefsFile + '.') && String(file).endsWith('.tmp')) {
+          write.call(fs, file, 'partial', ...args.slice(1));
+          throw new Error('simulated write failure');
+        }
+        return write.call(fs, file, ...args);
+      };
+      assert.equal((await request()).status, 500);
+      assert.equal(fs.readFileSync(prefsFile, 'utf8'), original);
+      assert.deepEqual(fs.readdirSync(memDir), ['preferences.yaml']);
+      fs.writeFileSync = write;
+      fs.renameSync = function (from, to) {
+        if (to === prefsFile) throw new Error('simulated rename failure');
+        return rename.call(fs, from, to);
+      };
+      assert.equal((await request()).status, 500);
+      assert.equal(fs.readFileSync(prefsFile, 'utf8'), original);
+      assert.deepEqual(fs.readdirSync(memDir), ['preferences.yaml']);
+      fs.renameSync = rename;
+      assert.equal((await request()).status, 200);
+      assert.equal(yaml.load(fs.readFileSync(prefsFile, 'utf8')).preferences.books.likes[0].text, 'A new preference');
+      assert.equal(fs.statSync(prefsFile).mode & 0o777, 0o600);
+    } finally {
+      fs.writeFileSync = write;
+      fs.renameSync = rename;
+      await new Promise(r => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it('adds entry to a category with source: user', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prefs-add-'));
     const memDir = path.join(tmpDir, 'memory');
