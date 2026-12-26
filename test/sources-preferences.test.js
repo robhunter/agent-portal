@@ -278,6 +278,61 @@ describe('PATCH /api/sources/:id (notes)', () => {
 // --- Preferences (per-category) ---
 
 describe('GET /api/preferences', () => {
+  it('preserves unreadable preferences across reads and writes', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prefs-bad-'));
+    const memDir = path.join(tmpDir, 'memory');
+    fs.mkdirSync(memDir, { recursive: true });
+    const prefsFile = path.join(memDir, 'preferences.yaml');
+    const original = 'preferences: [unterminated\n';
+    fs.writeFileSync(prefsFile, original);
+    const { server } = createTestSvr(tmpDir);
+    await new Promise(r => server.listen(0, r));
+    const port = server.address().port;
+    try {
+      const read = await fetchJSON(port, '/api/preferences');
+      assert.equal(read.status, 500);
+      const add = await fetchJSON(port, '/api/preferences', {
+        method: 'POST', body: JSON.stringify({ category: 'books', section: 'likes', text: 'new' }),
+      });
+      assert.equal(add.status, 500);
+      for (const method of ['PUT', 'DELETE']) {
+        const response = await fetchJSON(port, '/api/preferences', {
+          method, body: JSON.stringify({ category: 'books', section: 'likes', index: 0, text: 'new' }),
+        });
+        assert.equal(response.status, 500);
+      }
+      const request = await fetchJSON(port, '/api/preferences/category-request', {
+        method: 'POST', body: JSON.stringify({ category: 'movies', context: 'new' }),
+      });
+      assert.equal(request.status, 500);
+      assert.equal(fs.readFileSync(prefsFile, 'utf8'), original);
+      assert.equal(fs.existsSync(path.join(tmpDir, 'input', 'feedback', 'category-movies.feedback.yaml')), false);
+      fs.writeFileSync(prefsFile, 'preferences: {}\n');
+      const retry = await fetchJSON(port, '/api/preferences/category-request', {
+        method: 'POST', body: JSON.stringify({ category: 'movies', context: 'new' }),
+      });
+      assert.equal(retry.status, 200);
+      assert.ok(yaml.load(fs.readFileSync(prefsFile, 'utf8')).preferences.movies);
+    } finally {
+      await new Promise(r => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports filesystem read errors rather than treating them as missing', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prefs-unreadable-'));
+    fs.mkdirSync(path.join(tmpDir, 'memory', 'preferences.yaml'), { recursive: true });
+    const { server } = createTestSvr(tmpDir);
+    await new Promise(r => server.listen(0, r));
+    try {
+      const response = await fetchJSON(server.address().port, '/api/preferences');
+      assert.equal(response.status, 500);
+    } finally {
+      await new Promise(r => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it('returns per-category preference model', async () => {
     const { server } = createTestSvr(fixturesDir);
     await new Promise(r => server.listen(0, r));
