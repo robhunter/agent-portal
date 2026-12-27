@@ -84,6 +84,41 @@ describe('GET /api/rated-items', () => {
 });
 
 describe('POST /api/rated-items', () => {
+  for (const content of ['items: [broken', 'items: { unexpected: value }']) {
+    it('preserves an existing invalid file and reports the error', async () => {
+      const dir = makeAgentDir();
+      const file = path.join(dir, 'memory', 'rated-items.yaml');
+      fs.writeFileSync(file, content);
+      const { server, port } = await startServer(dir);
+      try {
+        const body = JSON.stringify({ category: 'movies', title: 'X', rating: 'up' });
+        assert.equal((await fetchJSON(port, '/api/rated-items')).status, 500);
+        assert.equal((await fetchJSON(port, '/api/rated-items', { method: 'POST', body })).status, 500);
+        assert.equal(fs.readFileSync(file, 'utf8'), content);
+      } finally { server.close(); }
+    });
+  }
+
+  it('preserves saved ratings on a failed replacement and allows retry', async () => {
+    const dir = makeAgentDir();
+    const file = path.join(dir, 'memory', 'rated-items.yaml');
+    const original = yaml.dump({ items: [{ id: 'existing', created_at: '2026-01-01' }] });
+    fs.writeFileSync(file, original, { mode: 0o600 });
+    const { server, port } = await startServer(dir);
+    const rename = fs.renameSync;
+    const body = JSON.stringify({ category: 'movies', title: 'X', rating: 'up' });
+    try {
+      fs.renameSync = (from, to) => { if (to === file) throw new Error('replacement failed'); return rename(from, to); };
+      assert.equal((await fetchJSON(port, '/api/rated-items', { method: 'POST', body })).status, 500);
+      assert.equal(fs.readFileSync(file, 'utf8'), original);
+      assert.deepEqual(fs.readdirSync(path.dirname(file)), ['rated-items.yaml']);
+      fs.renameSync = rename;
+      assert.equal((await fetchJSON(port, '/api/rated-items', { method: 'POST', body })).status, 200);
+      assert.equal(yaml.load(fs.readFileSync(file, 'utf8')).items.length, 2);
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    } finally { fs.renameSync = rename; server.close(); }
+  });
+
   it('creates an item with generated id and timestamp', async () => {
     const dir = makeAgentDir();
     const { server, port } = await startServer(dir);
