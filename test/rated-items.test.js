@@ -84,6 +84,29 @@ describe('GET /api/rated-items', () => {
 });
 
 describe('POST /api/rated-items', () => {
+  it('rejects non-string text without changing saved ratings and allows a retry', async () => {
+    const dir = makeAgentDir();
+    const file = path.join(dir, 'memory', 'rated-items.yaml');
+    const original = yaml.dump({ items: [{ id: 'existing', category: 'movies', title: 'Saved' }] });
+    fs.writeFileSync(file, original);
+    const { server, port } = await startServer(dir);
+    try {
+      for (const field of ['title', 'description']) {
+        for (const value of [null, 42, {}, []]) {
+          const body = JSON.stringify({ category: 'movies', title: 'New', rating: 'up', [field]: value });
+          assert.equal((await fetchJSON(port, '/api/rated-items', { method: 'POST', body })).status, 400);
+          assert.equal(fs.readFileSync(file, 'utf8'), original);
+        }
+      }
+      const body = JSON.stringify({ category: 'movies', title: ' New ', description: '', rating: 'up' });
+      const result = await fetchJSON(port, '/api/rated-items', { method: 'POST', body });
+      assert.equal(result.status, 200);
+      assert.equal(result.data.title, 'New');
+      assert.equal(result.data.description, '');
+      assert.equal(yaml.load(fs.readFileSync(file, 'utf8')).items.length, 2);
+    } finally { server.close(); }
+  });
+
   it('rejects a blank category without changing saved ratings and allows a retry', async () => {
     const dir = makeAgentDir();
     const file = path.join(dir, 'memory', 'rated-items.yaml');
