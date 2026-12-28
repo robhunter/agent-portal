@@ -9,6 +9,12 @@ function client(responses) {
     'new-cat-name': { value: 'Books' },
     'new-cat-context': { value: 'Mystery' },
     'pref-add-books-likes': { value: 'Mystery' },
+    'rated-items-books': { innerHTML: '' },
+    'rated-add-title-books': { value: 'A book' },
+    'rated-add-desc-books': { value: 'Details' },
+    'rated-edit-title-id': { value: 'Edited title' },
+    'rated-edit-desc-id': { value: 'Edited details' },
+    'rated-edit-rating-id': { value: 'up' },
   };
   let calls = 0;
   const ctx = { document: { getElementById: id => elements[id] }, alert: message => alerts.push(message),
@@ -18,8 +24,47 @@ function client(responses) {
   vm.runInContext(getPreferencesTabJS(), ctx);
   ctx.prefsData = { books: { likes: [{ text: 'Original' }], dislikes: [] } };
   ctx.renderCategoryPrefs = () => { ctx.rendered = true; };
-  return { ctx, alerts, get calls() { return calls; } };
+  return { ctx, alerts, elements, get calls() { return calls; } };
 }
+
+test('rated content load failures show an error instead of an empty list', async () => {
+  for (const failure of [{ ok: false, json: async () => ({ error: 'failed' }) }, new Error('offline'), { ok: true, json: async () => ({}) }]) {
+    const c = client([failure]);
+    await c.ctx.loadRatedItems('books');
+    assert.match(c.elements['rated-items-books'].innerHTML, /Could not load/);
+    assert.doesNotMatch(c.elements['rated-items-books'].innerHTML, /No rated items/);
+  }
+});
+
+test('failed rated content mutations keep input and report errors', async () => {
+  for (const [action, args] of [['addRatedItem', ['books', 'up']], ['saveRatedItem', ['id']], ['deleteRatedItem', ['id']]]) {
+    const c = client([{ ok: false }]);
+    c.ctx.prefsActiveCategory = 'books';
+    c.ctx.editingRatedItem = 'id';
+    await c.ctx[action](...args);
+    assert.equal(c.calls, 1);
+    assert.equal(c.elements['rated-add-title-books'].value, 'A book');
+    assert.equal(c.elements['rated-edit-title-id'].value, 'Edited title');
+    assert.equal(c.ctx.editingRatedItem, 'id');
+    assert.equal(c.alerts.length, 1);
+  }
+});
+
+test('successful rated content mutations refresh the list', async () => {
+  for (const [action, args] of [['addRatedItem', ['books', 'up']], ['saveRatedItem', ['id']], ['deleteRatedItem', ['id']]]) {
+    const c = client([{ ok: true }, { ok: true, json: async () => [] }]);
+    c.ctx.escapeHtml = value => String(value);
+    c.ctx.prefsActiveCategory = 'books';
+    c.ctx.editingRatedItem = 'id';
+    await c.ctx[action](...args);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(c.calls, 2);
+    assert.match(c.elements['rated-items-books'].innerHTML, /No rated items/);
+    assert.equal(c.alerts.length, 0);
+    if (action === 'addRatedItem') assert.equal(c.elements['rated-add-title-books'].value, '');
+    if (action === 'saveRatedItem') assert.equal(c.ctx.editingRatedItem, null);
+  }
+});
 
 test('failed category request keeps the form and does not invent a category', async () => {
   const c = client([{ ok: false }]);
