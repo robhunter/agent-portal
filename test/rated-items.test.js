@@ -174,6 +174,29 @@ describe('POST /api/rated-items', () => {
 });
 
 describe('PUT /api/rated-items', () => {
+  it('rejects invalid text fields without changing saved ratings and allows a retry', async () => {
+    const dir = makeAgentDir();
+    const file = path.join(dir, 'memory', 'rated-items.yaml');
+    const original = yaml.dump({ items: [{ id: 'x', category: 'movies', title: 'Old', description: 'Saved', rating: 'up', processed_at: '2026-01-02' }] });
+    fs.writeFileSync(file, original);
+    const { server, port } = await startServer(dir);
+    try {
+      for (const field of ['title', 'description']) {
+        for (const value of [null, 42, {}, []]) {
+          const body = JSON.stringify({ id: 'x', [field]: value, rating: 'down' });
+          assert.equal((await fetchJSON(port, '/api/rated-items', { method: 'PUT', body })).status, 400);
+          assert.equal(fs.readFileSync(file, 'utf8'), original);
+        }
+      }
+      const body = JSON.stringify({ id: 'x', title: ' New ', description: '' });
+      const result = await fetchJSON(port, '/api/rated-items', { method: 'PUT', body });
+      assert.equal(result.status, 200);
+      assert.equal(result.data.title, 'New');
+      assert.equal(result.data.description, '');
+      assert.equal(result.data.processed_at, null);
+    } finally { server.close(); }
+  });
+
   it('rejects invalid supplied categories without changing saved ratings and allows a retry', async () => {
     const dir = makeAgentDir();
     const file = path.join(dir, 'memory', 'rated-items.yaml');
