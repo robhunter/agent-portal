@@ -84,6 +84,24 @@ describe('GET /api/rated-items', () => {
 });
 
 describe('POST /api/rated-items', () => {
+  it('rejects a blank category without changing saved ratings and allows a retry', async () => {
+    const dir = makeAgentDir();
+    const file = path.join(dir, 'memory', 'rated-items.yaml');
+    const original = yaml.dump({ items: [{ id: 'existing', category: 'movies', title: 'Saved' }] });
+    fs.writeFileSync(file, original);
+    const { server, port } = await startServer(dir);
+    try {
+      const body = JSON.stringify({ category: '  \t ', title: 'New', rating: 'up' });
+      assert.equal((await fetchJSON(port, '/api/rated-items', { method: 'POST', body })).status, 400);
+      assert.equal(fs.readFileSync(file, 'utf8'), original);
+      const retry = JSON.stringify({ category: ' movies ', title: 'New', rating: 'up' });
+      const result = await fetchJSON(port, '/api/rated-items', { method: 'POST', body: retry });
+      assert.equal(result.status, 200);
+      assert.equal(result.data.category, 'movies');
+      assert.equal((await fetchJSON(port, '/api/rated-items?category=movies')).data.length, 2);
+    } finally { server.close(); }
+  });
+
   for (const content of ['items: [broken', 'items: { unexpected: value }']) {
     it('preserves an existing invalid file and reports the error', async () => {
       const dir = makeAgentDir();
