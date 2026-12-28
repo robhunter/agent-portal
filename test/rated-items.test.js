@@ -56,6 +56,24 @@ async function startServer(agentDir) {
 }
 
 describe('GET /api/rated-items', () => {
+  it('sorts unquoted YAML timestamps alongside quoted timestamps', async () => {
+    const dir = makeAgentDir();
+    fs.writeFileSync(path.join(dir, 'memory', 'rated-items.yaml'), `items:
+  - id: older
+    category: movies
+    created_at: 2026-01-01T00:00:00Z
+  - id: newer
+    category: movies
+    created_at: '2026-01-01T20:00:00-05:00'
+`);
+    const { server, port } = await startServer(dir);
+    try {
+      const result = await fetchJSON(port, '/api/rated-items?category=movies');
+      assert.equal(result.status, 200);
+      assert.deepEqual(result.data.map(item => item.id), ['newer', 'older']);
+    } finally { server.close(); }
+  });
+
   it('returns empty list when no items', async () => {
     const dir = makeAgentDir();
     const { server, port } = await startServer(dir);
