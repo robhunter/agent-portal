@@ -101,6 +101,31 @@ describe('GET /api/rated-items', () => {
   });
 });
 
+it('preserves other document fields through creation, editing, and deletion', async () => {
+  const dir = makeAgentDir();
+  const file = path.join(dir, 'memory', 'rated-items.yaml');
+  const metadata = { version: 2, source: { name: 'import', tags: ['a', 'b'] } };
+  fs.writeFileSync(file, yaml.dump({ ...metadata, items: [] }));
+  const { server, port } = await startServer(dir);
+  try {
+    const created = await fetchJSON(port, '/api/rated-items', {
+      method: 'POST', body: JSON.stringify({ category: 'books', title: 'A', rating: 'up' }),
+    });
+    assert.equal(created.status, 200);
+    for (const [method, body] of [
+      ['PUT', { id: created.data.id, title: 'B' }],
+      ['DELETE', { id: created.data.id }],
+    ]) {
+      let saved = yaml.load(fs.readFileSync(file, 'utf8'));
+      assert.deepEqual({ version: saved.version, source: saved.source }, metadata);
+      assert.equal((await fetchJSON(port, '/api/rated-items', { method, body: JSON.stringify(body) })).status, 200);
+    }
+    const saved = yaml.load(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual({ version: saved.version, source: saved.source }, metadata);
+    assert.deepEqual(saved.items, []);
+  } finally { server.close(); }
+});
+
 describe('POST /api/rated-items', () => {
   it('rejects non-string text without changing saved ratings and allows a retry', async () => {
     const dir = makeAgentDir();
