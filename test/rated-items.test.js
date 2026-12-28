@@ -174,6 +174,26 @@ describe('POST /api/rated-items', () => {
 });
 
 describe('PUT /api/rated-items', () => {
+  it('rejects invalid supplied categories without changing saved ratings and allows a retry', async () => {
+    const dir = makeAgentDir();
+    const file = path.join(dir, 'memory', 'rated-items.yaml');
+    const original = yaml.dump({ items: [{ id: 'x', category: 'movies', title: 'Old', rating: 'up', processed_at: '2026-01-02' }] });
+    fs.writeFileSync(file, original);
+    const { server, port } = await startServer(dir);
+    try {
+      for (const category of ['', '  ', null, 42, {}]) {
+        const body = JSON.stringify({ id: 'x', category, title: 'New' });
+        assert.equal((await fetchJSON(port, '/api/rated-items', { method: 'PUT', body })).status, 400);
+        assert.equal(fs.readFileSync(file, 'utf8'), original);
+      }
+      const body = JSON.stringify({ id: 'x', category: ' books ' });
+      const result = await fetchJSON(port, '/api/rated-items', { method: 'PUT', body });
+      assert.equal(result.status, 200);
+      assert.equal(result.data.category, 'books');
+      assert.equal(result.data.processed_at, null);
+    } finally { server.close(); }
+  });
+
   it('updates fields and resets processed_at', async () => {
     const dir = makeAgentDir();
     fs.writeFileSync(path.join(dir, 'memory', 'rated-items.yaml'), yaml.dump({
