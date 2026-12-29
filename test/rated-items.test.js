@@ -55,6 +55,26 @@ async function startServer(agentDir) {
   return { server, port: server.address().port };
 }
 
+it('rejects invalid mutation bodies without changing saved ratings', async () => {
+  const dir = makeAgentDir();
+  const file = path.join(dir, 'memory', 'rated-items.yaml');
+  const original = yaml.dump({ items: [{ id: 'x', title: 'Saved', processed_at: '2026-01-01' }] });
+  fs.writeFileSync(file, original);
+  const { server, port } = await startServer(dir);
+  try {
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      for (const body of ['{', 'null', '[]', '"text"', '42']) {
+        const response = await fetchJSON(port, '/api/rated-items', { method, body });
+        assert.equal(response.status, 400, `${method} ${body}`);
+        assert.equal(fs.readFileSync(file, 'utf8'), original);
+      }
+    }
+    assert.equal((await fetchJSON(port, '/api/rated-items', {
+      method: 'PUT', body: JSON.stringify({ id: 'x', title: 'Updated' }),
+    })).status, 200);
+  } finally { server.close(); }
+});
+
 describe('GET /api/rated-items', () => {
   it('sorts unquoted YAML timestamps alongside quoted timestamps', async () => {
     const dir = makeAgentDir();
