@@ -55,6 +55,34 @@ async function startServer(agentDir) {
   return { server, port: server.address().port };
 }
 
+it('rejects malformed saved entries without changing the file and accepts a repaired list', async () => {
+  const dir = makeAgentDir();
+  const file = path.join(dir, 'memory', 'rated-items.yaml');
+  const { server, port } = await startServer(dir);
+  try {
+    for (const entry of [null, 'bad', 42, [], true, new Date('2026-01-01T00:00:00Z')]) {
+      const original = yaml.dump({ items: [entry, { id: 'saved' }] });
+      fs.writeFileSync(file, original);
+      for (const [method, body] of [
+        ['GET', undefined],
+        ['POST', { category: 'books', title: 'New', rating: 'up' }],
+        ['PUT', { id: 'saved', title: 'Updated' }],
+        ['DELETE', { id: 'saved' }],
+      ]) {
+        const result = await fetchJSON(port, '/api/rated-items?category=books', {
+          method, body: body && JSON.stringify(body),
+        });
+        assert.equal(result.status, 500, `${method} ${JSON.stringify(entry)}`);
+        assert.equal(fs.readFileSync(file, 'utf8'), original);
+      }
+    }
+    fs.writeFileSync(file, yaml.dump({ items: [{ id: 'saved', title: 'Saved' }] }));
+    assert.equal((await fetchJSON(port, '/api/rated-items', {
+      method: 'PUT', body: JSON.stringify({ id: 'saved', title: 'Updated' }),
+    })).status, 200);
+  } finally { server.close(); }
+});
+
 it('rejects invalid mutation bodies without changing saved ratings', async () => {
   const dir = makeAgentDir();
   const file = path.join(dir, 'memory', 'rated-items.yaml');
