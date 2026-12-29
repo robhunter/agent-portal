@@ -76,6 +76,21 @@ it('rejects invalid mutation bodies without changing saved ratings', async () =>
 });
 
 describe('GET /api/rated-items', () => {
+  it('lists numeric and unparseable dates after valid timestamps', async () => {
+    const dir = makeAgentDir();
+    fs.writeFileSync(path.join(dir, 'memory', 'rated-items.yaml'), yaml.dump({ items: [
+      { id: 'numeric', created_at: 1234567890 },
+      { id: 'invalid', created_at: 'unknown' },
+      { id: 'valid', created_at: '2026-01-01T00:00:00Z' },
+    ] }));
+    const { server, port } = await startServer(dir);
+    try {
+      const result = await fetchJSON(port, '/api/rated-items');
+      assert.equal(result.status, 200);
+      assert.deepEqual(result.data.map(item => item.id), ['valid', 'invalid', 'numeric']);
+    } finally { server.close(); }
+  });
+
   it('sorts unquoted YAML timestamps alongside quoted timestamps', async () => {
     const dir = makeAgentDir();
     fs.writeFileSync(path.join(dir, 'memory', 'rated-items.yaml'), `items:
