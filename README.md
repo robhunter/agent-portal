@@ -244,6 +244,26 @@ The optional `auth` object enables Tailscale identity-based authentication. When
 3. The portal checks the login against `allowedUsers`
 4. Unauthorized requests get 401 (no identity) or 403 (not in allowlist)
 
+### Chat
+
+Chat keeps one Claude Code process alive per agent and feeds it messages over stdin, instead of starting `claude --print` for every message the way cycles do. A reply starts streaming in about the time the model takes to answer. It is Claude Code only: an agent whose cycles run on another harness still chats through `claude`.
+
+The optional `chat` object tunes it. Every field has a default.
+
+| Field | Description | Default |
+|-------|-------------|---------|
+| `model` | Model for chat, as `claude --model` takes it (`"sonnet"`, `"haiku"`, or a full name) | the CLI's default |
+| `effort` | Effort level, as `claude --effort` takes it. Cycles run at `max`; chat trades depth for speed. | `"medium"` |
+| `idleTimeoutMinutes` | Stop the process after this long without a message. The conversation survives: the next message resumes it. | `30` |
+| `sessionMaxAgeHours` | Start a new conversation once the current one is this old, so context does not grow forever. | `24` |
+| `allowedTools` | Tools the chat session may use | `Bash`, `Edit`, `Write`, `Read`, `Glob`, `Grep`, `WebSearch`, `WebFetch` |
+
+**The chat prompt.** Chat appends [`lib/chat-prompt.md`](lib/chat-prompt.md) to the system prompt: answer like a text message, look up only what the question needs, keep edits small. To replace it for one agent, set `chat-prompt` in that agent's `agent.yaml`, the same way as `respond-prompt`. It is read when a chat process starts, and Claude Code records a conversation's system prompt once, so a change applies from the next new conversation.
+
+**Chat does not take the cycle lock.** It is for asking about work and adding todos while a cycle may be running, and a cycle can hold the lock for hours. Both can therefore write to the agent's files at once. The chat prompt asks for small, targeted edits and no commits; whatever chat writes is committed by the next cycle.
+
+**State.** The session id lives in `<dataDir>/state/chat-session.json` and the transcript in `<dataDir>/logs/chat.jsonl` (`{ ts, role: "human" | "agent", text }` per line). Because the session id is on disk, a portal restart or a framework update does not end the conversation.
+
 ### Sidebar
 
 The `sidebar` object controls the sidebar layout.
