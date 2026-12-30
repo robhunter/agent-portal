@@ -86,7 +86,8 @@ describe('ChatSession', () => {
     assert.equal(seen[1].state, 'busy');
     assert.equal(seen[5].state, 'idle');
     // Ids are what a reconnecting client resumes from, so they must only go up.
-    assert.deepEqual(seen.map(e => e.id), [1, 2, 3, 4, 5, 6]);
+    const firstId = seen[0].id;
+    assert.deepEqual(seen.map(e => e.id), [0, 1, 2, 3, 4, 5].map(n => firstId + n));
 
     assert.deepEqual(s.history().map(h => [h.role, h.text]), [
       ['human', 'hello'],
@@ -289,7 +290,8 @@ describe('ChatSession', () => {
     await ask(s, 'hello');
 
     const all = s.eventsAfter(0);
-    assert.equal(all.length, s.status().lastEventId);
+    assert.equal(all.length, 6);
+    assert.equal(all[5].id, s.status().lastEventId);
     const tail = s.eventsAfter(all[2].id);
     assert.deepEqual(tail.map(e => e.id), all.slice(3).map(e => e.id));
   });
@@ -300,6 +302,19 @@ describe('ChatSession', () => {
 
     assert.ok(fs.existsSync(path.join(tmpDir, 'data', 'state', 'chat-session.json')));
     assert.ok(fs.existsSync(path.join(tmpDir, 'data', 'logs', 'chat.jsonl')));
+  });
+});
+
+describe('ChatSession event ids', () => {
+  it('keep rising across a portal restart', async () => {
+    await ask(makeSession(), 'before');
+    const lastSeen = session.status().lastEventId;
+    session.close();
+
+    const restarted = makeSession();
+    await ask(restarted, 'after');
+
+    assert.equal(restarted.eventsAfter(lastSeen).length, 6);
   });
 });
 
