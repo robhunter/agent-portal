@@ -248,7 +248,7 @@ The optional `auth` object enables Tailscale identity-based authentication. When
 
 Chat keeps one Claude Code process alive per agent and feeds it messages over stdin, instead of starting `claude --print` for every message the way cycles do. A reply starts streaming in about the time the model takes to answer. It is Claude Code only: an agent whose cycles run on another harness still chats through `claude`.
 
-The optional `chat` object tunes it. Every field has a default.
+Chat is off until the config has a `chat` key (`"chat": {}` is enough). The object tunes it, and every field has a default.
 
 | Field | Description | Default |
 |-------|-------------|---------|
@@ -263,6 +263,29 @@ The optional `chat` object tunes it. Every field has a default.
 **Chat does not take the cycle lock.** It is for asking about work and adding todos while a cycle may be running, and a cycle can hold the lock for hours. Both can therefore write to the agent's files at once. The chat prompt asks for small, targeted edits and no commits; whatever chat writes is committed by the next cycle.
 
 **State.** The session id lives in `<dataDir>/state/chat-session.json` and the transcript in `<dataDir>/logs/chat.jsonl` (`{ ts, role: "human" | "agent", text }` per line). Because the session id is on disk, a portal restart or a framework update does not end the conversation.
+
+**API.** Sending and receiving are separate requests, so a client that loses its connection mid-reply (a phone that slept) can reconnect and catch up while the turn carries on.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/chat/send` `{"text": "..."}` | Hand a message to the session. `202` at once; the reply arrives on the stream. `409` while a reply is in progress. |
+| GET | `/api/chat/stream` | Server-sent events, described below. |
+| GET | `/api/chat/history?limit=N` | The last N transcript entries (default 100, at most 500), oldest first. |
+| GET | `/api/chat/status` | `{ state, sessionId, startedAt, lastEventId }`, where `state` is `stopped` (no process), `idle` or `busy`. |
+| POST | `/api/chat/reset` | Forget the conversation. The next message starts a new one. |
+
+The stream opens with one `event: hello` frame carrying the same object as `/api/chat/status`. Every frame after that has an `id` and a JSON body with the same `id`, a `ts` and a `type`:
+
+| `type` | Fields | Meaning |
+|---|---|---|
+| `user` | `text` | A message was sent (by this client or another). |
+| `delta` | `text` | The next piece of the reply, as the model writes it. |
+| `tool` | `name` | The agent started a tool call. |
+| `reply` | `text` | The turn is over; `text` is the complete reply. |
+| `error` | `message` | The turn failed. No reply follows. |
+| `state` | `state` | The session became `busy`, `idle` or `stopped`. |
+
+Pass `?after=<id>`, or let `EventSource` send `Last-Event-ID` on its own reconnects, to be replayed the buffered events newer than `<id>` (the last 1000 are kept) before live ones. A client with no cursor is treated as new: it is sent only the reply in flight, if there is one, and should read earlier turns from `/api/chat/history`. Ids keep rising across a portal restart, so a saved cursor stays valid.
 
 ### Sidebar
 
