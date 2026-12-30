@@ -381,6 +381,32 @@ describe('buildHTML', () => {
     assert.ok(html.includes('todos: loadTodos'));
   });
 
+  it('includes chat tab JS when configured', () => {
+    const config = {
+      ...baseConfig,
+      features: { tabs: ['chat', 'journal', 'status'] },
+    };
+    const html = buildHTML(config);
+    assert.ok(html.includes('data-tab="chat"'));
+    assert.ok(html.includes('function loadChat'));
+    assert.ok(html.includes('function sendChat'));
+    assert.ok(html.includes('chat: loadChat'));
+    assert.ok(html.includes("new EventSource(url)"));
+  });
+
+  it('excludes chat tab JS when not configured', () => {
+    const html = buildHTML(baseConfig);
+    assert.ok(!html.includes('data-tab="chat"'));
+    assert.ok(!html.includes('function loadChat'));
+    // switchTab still runs, so its chat cleanup must tolerate the tab being absent.
+    assert.ok(html.includes("typeof _closeChat === 'function'"));
+  });
+
+  it('emits chat tab JS that parses', () => {
+    const { getChatTabJS } = require('../lib/ui/tabs/chat');
+    assert.doesNotThrow(() => new Function(getChatTabJS()));
+  });
+
   it('excludes todos tab JS when not configured', () => {
     const html = buildHTML(baseConfig);
     assert.ok(!html.includes('function loadTodos'));
