@@ -210,7 +210,7 @@ The `features` object controls which tabs and routes are enabled. Omit a key to 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `tabs` | `string[]` | Tab order. Default: `["journal", "status"]`. Available: `journal`, `status`, `github`, `roadmap`, `health`, `requests`, `outputs`, `project` |
+| `tabs` | `string[]` | Tab order. Default: `["journal", "status"]`. Available: `journal`, `status`, `github`, `roadmap`, `health`, `requests`, `outputs`, `project`, `chat` (see [Chat](#chat)) |
 | `github` | `{ repos: string[] }` | Enable GitHub tab with repo list |
 | `roadmap` | `true` | Enable roadmap tab (reads `roadmap.md` from agentDir) |
 | `health` | `true` | Enable health tab (reads `health.yaml` from agentDir) |
@@ -248,7 +248,7 @@ The optional `auth` object enables Tailscale identity-based authentication. When
 
 Chat keeps one Claude Code process alive per agent and feeds it messages over stdin, instead of starting `claude --print` for every message the way cycles do. A reply starts streaming in about the time the model takes to answer. It is Claude Code only: an agent whose cycles run on another harness still chats through `claude`.
 
-Chat is off until the config has a `chat` key (`"chat": {}` is enough). The object tunes it, and every field has a default.
+To turn it on, add `"chat"` to `features.tabs`. That gives the agent a Chat tab: a message thread that streams replies, laid out for a phone. A `chat` key on its own (`"chat": {}`) enables the API without the tab, for a client other than the portal. The `chat` object tunes the session, and every field has a default.
 
 | Field | Description | Default |
 |-------|-------------|---------|
