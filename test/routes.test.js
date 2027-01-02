@@ -1074,6 +1074,40 @@ describe('POST /api/projects/:slug/journal', () => {
   });
 });
 
+describe('PUT /api/projects/:slug/journal with duplicate timestamps', () => {
+  let server, port, tmpDir, file;
+  const ts = '2027-01-01T00:00:00Z';
+  const put = () => fetchJSON(port, '/api/projects/test-proj/journal', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ts, text: 'updated', tag: 'feedback' }),
+  });
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-project-edit-'));
+    fs.mkdirSync(path.join(tmpDir, 'journals'));
+    file = path.join(tmpDir, 'journals', 'test-proj.md');
+    server = createTestServer({ agentDir: tmpDir, sidebar: { type: 'projects', projectsDir: 'projects' } }).server;
+    await new Promise(resolve => server.listen(0, resolve));
+    port = server.address().port;
+  });
+  after(() => { server.close(); fs.rmSync(tmpDir, { recursive: true }); });
+
+  it('rejects ambiguous edits without changing the file', async () => {
+    const original = `### ${ts} | rob | note\nfirst\n### ${ts} | coder | note\nsecond\n`;
+    fs.writeFileSync(file, original);
+    const { status } = await put();
+    assert.equal(status, 409);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+  });
+
+  it('still edits a unique entry', async () => {
+    fs.writeFileSync(file, `### ${ts} | rob | note\nold\n`);
+    const { status } = await put();
+    assert.equal(status, 200);
+    assert.equal(fs.readFileSync(file, 'utf8'), `### ${ts} | rob | feedback\nupdated\n`);
+  });
+});
+
 describe('GET /api/projects/:slug/file', () => {
   let server, port;
 
