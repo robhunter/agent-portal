@@ -39,7 +39,7 @@ lock-file: $a/cycle.lock
 cron-file: $a/cron
 poll:
   command: bash $a/replay.sh
-  interval-seconds: 0
+  interval-seconds: ${INTERVAL:-0}
   retry-seconds: $2
 YAML
   printf '%s\n' "$3" > "$a/cron"
@@ -54,9 +54,23 @@ SH
   echo "$a"
 }
 
+# with_cycle_end AGENT [EXIT] [FIELD] — the stub wake also logs a cycle_end the
+# way wake.sh does: with harness_exit EXIT, or without the field (like respond
+# and telegram cycles) when FIELD is "none".
+with_cycle_end() {
+  local field=",\\\"harness_exit\\\":${2:-0}"
+  [ "$3" = none ] && field=""
+  cat > "$1/wake-stub.sh" <<SH
+echo launch >> $1/launches
+echo "{\"ts\":\"\$(date -Iseconds)\",\"type\":\"cycle_end\",\"summary\":\"Cycle complete\"$field}" >> $1/logs/events.jsonl
+SH
+}
+
 # run_poller AGENT TICKS — returns once the poller has done TICKS ticks.
 run_poller() {
-  POLLER_WAKE_CMD="bash -c 'echo launch >> $1/launches'" POLLER_MAX_TICKS="$2" \
+  local wake="echo launch >> $1/launches"
+  [ -f "$1/wake-stub.sh" ] && wake="bash $1/wake-stub.sh"
+  POLLER_WAKE_CMD="$wake" POLLER_MAX_TICKS="$2" \
     bash "$SCRIPT_DIR/scripts/poller.sh" "$1" >/dev/null 2>&1
   sleep 0.3  # the stub wake runs detached; let it write
 }
@@ -94,11 +108,47 @@ run_poller "$A" 3
 check "each change to the due set starts a cycle" "$(launches "$A")" "3"
 check "status lists what the last launch saw" "$(status "$A" "['lastLaunchDue']")" "['pr:7@def']"
 
-# ── the same set is retried after retry-seconds ──
-A=$(new_agent retry 0 "$ON")
+# ── keys dropping out start nothing; a key that comes back is new ──
+A=$(new_agent dropped 1800 "$ON")
+printf 'a\nb\n' > "$A/ticks/0"; printf 'a\n' > "$A/ticks/1"
+run_poller "$A" 2
+check "a key dropping out starts nothing" "$(launches "$A")" "1"
+
+A=$(new_agent returns 1800 "$ON")
+printf 'a\nb\n' > "$A/ticks/0"; printf 'a\n' > "$A/ticks/1"; printf 'a\nb\n' > "$A/ticks/2"
+run_poller "$A" 3
+check "a key that drops out and comes back starts a cycle" "$(launches "$A")" "2"
+
+# ── retries: only a cycle that failed or never logged its end ──
+# Interval 1 so the detached stub has logged its cycle_end before the next tick.
+A=$(new_agent unfinished 0 "$ON")
 printf 'item:1\n' > "$A/ticks/0"; printf 'item:1\n' > "$A/ticks/1"
 run_poller "$A" 2
-check "an unchanged set is retried once retry-seconds pass" "$(launches "$A")" "2"
+check "a cycle that never logged its end is retried once retry-seconds pass" "$(launches "$A")" "2"
+
+A=$(INTERVAL=1 new_agent succeeded 0 "$ON")
+printf 'item:1\n' > "$A/ticks/0"; printf 'item:1\n' > "$A/ticks/1"; printf 'item:1\n' > "$A/ticks/2"
+with_cycle_end "$A" 0
+run_poller "$A" 3
+check "an unchanged set after a successful cycle is not re-run" "$(launches "$A")" "1"
+
+A=$(INTERVAL=1 new_agent failed 0 "$ON")
+printf 'item:1\n' > "$A/ticks/0"; printf 'item:1\n' > "$A/ticks/1"
+with_cycle_end "$A" 1
+run_poller "$A" 2
+check "an unchanged set after a failed cycle is retried" "$(launches "$A")" "2"
+
+A=$(INTERVAL=1 new_agent failed-wait 3600 "$ON")
+printf 'item:1\n' > "$A/ticks/0"; printf 'item:1\n' > "$A/ticks/1"
+with_cycle_end "$A" 1
+run_poller "$A" 2
+check "a failed cycle is retried only retry-seconds after it ended" "$(launches "$A")" "1"
+
+A=$(INTERVAL=1 new_agent other-end 0 "$ON")
+printf 'item:1\n' > "$A/ticks/0"; printf 'item:1\n' > "$A/ticks/1"
+with_cycle_end "$A" 0 none
+run_poller "$A" 2
+check "a respond cycle's cycle_end is not read as the wake's" "$(launches "$A")" "2"
 
 # ── a held lock starts nothing ──
 A=$(new_agent locked 1800 "$ON")
