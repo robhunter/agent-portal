@@ -226,6 +226,72 @@ describe('POST /api/journal', () => {
   });
 });
 
+describe('PUT /api/journal monthly file selection', () => {
+  let server, port, tmpDir, journalsDir;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-journal-edit-'));
+    journalsDir = path.join(tmpDir, 'data', 'journals');
+    fs.mkdirSync(journalsDir, { recursive: true });
+    server = createTestServer({ agentDir: tmpDir, dataDir: 'data' }).server;
+    await new Promise(resolve => server.listen(0, resolve));
+    port = server.address().port;
+  });
+
+  after(() => { server.close(); fs.rmSync(tmpDir, { recursive: true }); });
+
+  const put = (port, ts) => fetchJSON(port, '/api/journal', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ts, text: 'updated', tag: 'feedback' }),
+  });
+
+  it('edits the file holding the entry rather than the UTC month', async () => {
+    const ts = '2027-01-01T00:30:00.000Z';
+    const dec = path.join(journalsDir, '2026-12.md');
+    const jan = path.join(journalsDir, '2027-01.md');
+    fs.writeFileSync(dec, `preamble\n### ${ts} | rob | note\nold\n`);
+    fs.writeFileSync(jan, 'unrelated\n');
+    const { data: listed } = await fetchJSON(port, '/api/journal?limit=20');
+    assert.ok(listed.entries.some(e => e.ts === ts));
+    const { status } = await put(port, ts);
+    assert.equal(status, 200);
+    assert.equal(fs.readFileSync(dec, 'utf8'), `preamble\n### ${ts} | rob | feedback\nupdated\n`);
+    assert.equal(fs.readFileSync(jan, 'utf8'), 'unrelated\n');
+  });
+
+  it('rejects a timestamp shared by entries without changing either', async () => {
+    const ts = '2026-12-31T16:30:00-08:00';
+    const dec = path.join(journalsDir, '2026-12.md');
+    const jan = path.join(journalsDir, '2027-01.md');
+    const first = `### ${ts} | rob | note\nfirst\n`;
+    const second = `### ${ts} | rob | note\nsecond\n`;
+    fs.writeFileSync(dec, first); fs.writeFileSync(jan, second);
+    const { status } = await put(port, ts);
+    assert.equal(status, 409);
+    assert.equal(fs.readFileSync(dec, 'utf8'), first);
+    assert.equal(fs.readFileSync(jan, 'utf8'), second);
+  });
+
+  it('rejects duplicate timestamps within one file', async () => {
+    const ts = '2026-11-30T23:30:00-08:00';
+    const file = path.join(journalsDir, '2026-11.md');
+    const original = `### ${ts} | rob | note\nfirst\n### ${ts} | rob | note\nsecond\n`;
+    fs.writeFileSync(file, original);
+    const { status } = await put(port, ts);
+    assert.equal(status, 409);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+  });
+
+  it('finds an offset timestamp in its local-month file', async () => {
+    const ts = '2026-10-31T23:30:00-07:00';
+    const file = path.join(journalsDir, '2026-10.md');
+    fs.writeFileSync(file, `### ${ts} | rob | note\nold\n`);
+    const { status } = await put(port, ts);
+    assert.equal(status, 200);
+    assert.equal(fs.readFileSync(file, 'utf8'), `### ${ts} | rob | feedback\nupdated\n`);
+  });
+});
+
 describe('GET /api/events', () => {
   let server, port;
 
